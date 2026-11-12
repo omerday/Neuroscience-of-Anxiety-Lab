@@ -1,5 +1,6 @@
 package com.neuroscienceanxietylab.doorstask.viewmodel
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseAuth
@@ -37,44 +38,65 @@ class AuthViewModel : ViewModel() {
         }
     }
 
+    fun clearError() {
+        if (_authState.value is AuthState.Error) {
+            _authState.value = AuthState.Unauthenticated
+        }
+    }
+
     fun login(email: String, password: String) {
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isEmpty() || password.isEmpty()) {
+            _authState.value = AuthState.Error("Please enter both email and password.")
+            return
+        }
         viewModelScope.launch {
             _authState.value = AuthState.Loading
-            auth.signInWithEmailAndPassword(email, password)
+            auth.signInWithEmailAndPassword(trimmedEmail, password)
                 .addOnCompleteListener { task ->
                     if (task.isSuccessful) {
                         _authState.value = AuthState.Authenticated
                     } else {
-                        _authState.value = AuthState.Error(task.exception?.message ?: "Login Failed")
+                        _authState.value = AuthState.Error(task.exception?.localizedMessage ?: "Login Failed")
                     }
                 }
         }
     }
 
     fun signUp(email: String, password: String) {
+        val trimmedEmail = email.trim()
+        if (trimmedEmail.isEmpty() || password.isEmpty()) {
+            _authState.value = AuthState.Error("Please enter both email and password.")
+            return
+        }
         viewModelScope.launch {
             _authState.value = AuthState.Loading
-            auth.createUserWithEmailAndPassword(email, password)
+            auth.createUserWithEmailAndPassword(trimmedEmail, password)
                 .addOnCompleteListener { task ->
                     if (task.isSuccessful) {
                         // Create a user profile in Firestore upon successful registration
                         val user = auth.currentUser
+                        if (user == null) {
+                            _authState.value = AuthState.Authenticated
+                            return@addOnCompleteListener
+                        }
                         val userProfile = hashMapOf(
-                            "subjectId" to "sub_${user?.uid?.take(6)}",
+                            "subjectId" to "sub_${user.uid.take(6)}",
                             "trialsPerBlock" to 25,
                             "totalBlocks" to 2,
                             "trialTimeoutMs" to 10000L
                         )
-                        firestore.collection("users").document(user!!.uid)
+                        firestore.collection("users").document(user.uid)
                             .set(userProfile)
                             .addOnSuccessListener {
                                 _authState.value = AuthState.Authenticated
                             }
                             .addOnFailureListener { e ->
-                                _authState.value = AuthState.Error(e.message ?: "Failed to create user profile")
+                                Log.w("AuthViewModel", "Failed to create Firestore user profile, proceeding with defaults", e)
+                                _authState.value = AuthState.Authenticated
                             }
                     } else {
-                        _authState.value = AuthState.Error(task.exception?.message ?: "Sign Up Failed")
+                        _authState.value = AuthState.Error(task.exception?.localizedMessage ?: "Sign Up Failed")
                     }
                 }
         }

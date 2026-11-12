@@ -9,7 +9,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun RegistrationScreen(onRegisterClick: (String, String) -> Unit, onNavigateToLogin: () -> Unit) {
+fun RegistrationScreen(
+    onRegisterClick: (String, String) -> Unit,
+    onNavigateToLogin: () -> Unit,
+    isLoading: Boolean = false,
+    errorMessage: String? = null
+) {
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
 
@@ -25,6 +30,8 @@ fun RegistrationScreen(onRegisterClick: (String, String) -> Unit, onNavigateToLo
             value = email,
             onValueChange = { email = it },
             label = { Text("Email") },
+            singleLine = true,
+            enabled = !isLoading,
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(8.dp))
@@ -33,18 +40,40 @@ fun RegistrationScreen(onRegisterClick: (String, String) -> Unit, onNavigateToLo
             value = password,
             onValueChange = { password = it },
             label = { Text("Password") },
+            singleLine = true,
+            enabled = !isLoading,
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(modifier = Modifier.height(16.dp))
 
+        if (!errorMessage.isNullOrBlank()) {
+            Text(
+                text = errorMessage,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+        }
+
         Button(
             onClick = { onRegisterClick(email, password) },
+            enabled = !isLoading,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Register")
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp
+                )
+            } else {
+                Text("Register")
+            }
         }
-        TextButton(onClick = onNavigateToLogin) {
+        TextButton(
+            onClick = onNavigateToLogin,
+            enabled = !isLoading
+        ) {
             Text("Already have an account? Login")
         }
     }

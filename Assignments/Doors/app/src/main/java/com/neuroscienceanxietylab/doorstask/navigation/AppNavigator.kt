@@ -39,6 +39,7 @@ fun AppNavigator(
     // This effect will run whenever the authState changes.
     LaunchedEffect(authState) {
         if (authState is AuthState.Authenticated) {
+            showWelcome = true
             // Once authenticated, trigger the remote config load.
             doorTaskViewModel.loadRemoteConfig()
         }
@@ -76,25 +77,34 @@ fun AppNavigator(
                 }
             }
         }
-        is AuthState.Loading -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
-            }
-        }
         else -> {
-            // If not authenticated, show the login/register flow
+            // If not authenticated (Unauthenticated, Loading, or Error), keep the NavHost mounted
+            // so the user stays on the current screen, retains typed input, and sees any error message.
             val navController = rememberNavController()
+            val isLoading = authState is AuthState.Loading
+            val errorMessage = (authState as? AuthState.Error)?.message
+
             NavHost(navController = navController, startDestination = AuthRoutes.LOGIN) {
                 composable(AuthRoutes.LOGIN) {
                     LoginScreen(
                         onLoginClick = { email, password -> authViewModel.login(email, password) },
-                        onNavigateToRegister = { navController.navigate(AuthRoutes.REGISTER) }
+                        onNavigateToRegister = {
+                            authViewModel.clearError()
+                            navController.navigate(AuthRoutes.REGISTER)
+                        },
+                        isLoading = isLoading,
+                        errorMessage = errorMessage
                     )
                 }
                 composable(AuthRoutes.REGISTER) {
                     RegistrationScreen(
                         onRegisterClick = { email, password -> authViewModel.signUp(email, password) },
-                        onNavigateToLogin = { navController.popBackStack() }
+                        onNavigateToLogin = {
+                            authViewModel.clearError()
+                            navController.popBackStack()
+                        },
+                        isLoading = isLoading,
+                        errorMessage = errorMessage
                     )
                 }
             }
