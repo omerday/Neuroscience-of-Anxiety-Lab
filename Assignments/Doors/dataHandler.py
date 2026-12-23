@@ -129,6 +129,7 @@ HEADERS_FMRI_EVENTS = [
     'time_from_task_start',
     'onset',
     'duration',
+    'actual_duration',
     'scan',
     'trial',
     'trial_type',
@@ -171,11 +172,21 @@ def log_fmri_event(params: dict, events_df: pd.DataFrame, ser,
     if events_df is None:
         return events_df
 
+    onset = round(now - params['fmriStartTime'], 3)
+
+    if events_df is not None and len(events_df) > 0:
+        # Backfill actual_duration on the most recent timed (duration > 0) stage
+        for prev_idx in range(len(events_df) - 1, -1, -1):
+            if events_df.at[prev_idx, 'duration'] > 0 and pd.isna(events_df.at[prev_idx, 'actual_duration']):
+                events_df.at[prev_idx, 'actual_duration'] = round(onset - events_df.at[prev_idx, 'onset'], 3)
+                break
+
     row = {
         'timestamp': round(now, 3),
         'time_from_task_start': round(now - params['startTime'], 3),
-        'onset': round(now - params['fmriStartTime'], 3),
+        'onset': onset,
         'duration': round(duration, 3),
+        'actual_duration': None,
         'scan': scan,
         'trial': trial,
         'trial_type': trial_type,
@@ -191,6 +202,18 @@ def log_fmri_event(params: dict, events_df: pd.DataFrame, ser,
         'total_coins': total_coins,
     }
     return pd.concat([events_df, pd.DataFrame.from_records([row])], ignore_index=True)
+
+
+def finalize_last_fmri_event_duration(params: dict, events_df: pd.DataFrame):
+    """Fill in actual_duration for the final timed event at the end of a scan."""
+    if events_df is None or len(events_df) == 0:
+        return events_df
+    end_onset = round(time.time() - params['fmriStartTime'], 3)
+    for prev_idx in range(len(events_df) - 1, -1, -1):
+        if events_df.at[prev_idx, 'duration'] > 0 and pd.isna(events_df.at[prev_idx, 'actual_duration']):
+            events_df.at[prev_idx, 'actual_duration'] = round(end_onset - events_df.at[prev_idx, 'onset'], 3)
+            break
+    return events_df
 
 
 def _fmri_events_path(params: dict, scan_num, backup: bool = False) -> str:

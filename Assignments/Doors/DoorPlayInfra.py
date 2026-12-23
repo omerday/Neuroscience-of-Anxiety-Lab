@@ -18,7 +18,7 @@ import dataHandler
 MIN_LOCATION = -1.1
 MAX_LOCATION = 1.85
 
-_FMRI_YELLOW_BOX_CACHE = {}
+_FMRI_ASSETS_CACHE = {}
 
 WAIT_TIME_ON_DOOR = 4
 
@@ -591,16 +591,55 @@ def play_sound(soundType: str, waitTime: float, volume=.4):
     return
 
 
+def preload_fmri_scan_assets(window: visual.Window, params: dict, scan_scenarios: list):
+    """
+    Preload reusable fMRI stimuli (ITI hallway, yellow box, lock overlay) and all door images
+    for the upcoming scan before the scanner trigger so stage transitions have zero load latency.
+    """
+    if window not in _FMRI_ASSETS_CACHE:
+        _FMRI_ASSETS_CACHE[window] = {
+            'iti': visual.ImageStim(window, image='./img/iti.jpg', size=(3.2, 3.2), units="norm", opacity=1),
+            'yellow_box': visual.ImageStim(window, image='./img/yellow_box_around_door.png',
+                                           size=(2, 2), pos=(0, 0), units="norm", opacity=1),
+            'lock': visual.ImageStim(window, image=params['doorImagePathPrefix'] + 'lock.png',
+                                     size=(2, 2), pos=(0, 0), units="norm", opacity=1),
+            'doors': {},
+        }
+
+    doors_cache = _FMRI_ASSETS_CACHE[window]['doors']
+    needed = {(0, 0)} | set(scan_scenarios)
+    for reward, punishment in needed:
+        if (reward, punishment) not in doors_cache:
+            img_path = params['doorImagePathPrefix'] + f"p{punishment}r{reward}" + params['imageSuffix']
+            doors_cache[(reward, punishment)] = visual.ImageStim(
+                window, image=img_path, size=(2, 2), units="norm", opacity=1)
+
+    return _FMRI_ASSETS_CACHE[window]
+
+
+def _choose_starting_location(params: dict) -> float:
+    random.seed()
+    if params['startingDistance'] == 'Random':
+        return round(random.uniform(MIN_LOCATION, MAX_LOCATION), 2)
+    elif params['startingDistance'] == '40-60':
+        return round(random.uniform(MIN_LOCATION / 5, MAX_LOCATION / 5), 2)
+    return 0
+
+
 def run_fmri_iti(window: visual.Window, params: dict, io, duration: float,
-                 dict_for_df: dict, mini_df=None, summary_df=None):
-    """Show the expanding hallway ITI image for `duration` seconds."""
+                 dict_for_df: dict, mini_df=None, summary_df=None, iti_image=None,
+                 end_time: float = None):
+    """Show the expanding hallway ITI image until `end_time` (or for `duration` seconds)."""
     keyboard = io.devices.keyboard
     start_size = 3.2
     end_size = 6.0
-    iti_image = visual.ImageStim(window, image='./img/iti.jpg', size=(start_size, start_size),
-                                 units="norm", opacity=1)
+    if iti_image is None:
+        iti_image = visual.ImageStim(window, image='./img/iti.jpg', size=(start_size, start_size),
+                                     units="norm", opacity=1)
     start_time = time.time()
-    end_time = start_time + duration
+    if end_time is None:
+        end_time = start_time + duration
+    total_dur = max(end_time - start_time, 1e-6)
     dict_for_df["ITI_duration"] = round(duration, 3)
 
     while True:
@@ -611,12 +650,12 @@ def run_fmri_iti(window: visual.Window, params: dict, io, duration: float,
             if ev.key == "escape":
                 helpers.graceful_quitting(window, params, mini_df, summary_df)
 
-        progress = (now - start_time) / duration
+        progress = min(1.0, (now - start_time) / total_dur)
         curr_size = start_size + (end_size - start_size) * progress
         iti_image.setSize((curr_size, curr_size))
         iti_image.draw()
         window.mouseVisible = False
-        window.update()
+        window.flip()
         dict_for_df["CurrentTime"] = round(now - dict_for_df['StartTime'], 2)
         core.wait(0.03)
 
@@ -746,23 +785,30 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
             locked_manually=locked_manually, rt_ms=rt_ms,
             outcome=outcome, coins_change=coins_change, total_coins=cur_coins)
 
+    # Retrieve preloaded assets (preloaded before scan start for zero-latency flips)
+    assets = preload_fmri_scan_assets(window, params, [(reward, punishment)])
+    iti_image = assets['iti']
+    yellow_box = assets['yellow_box']
+    lock_img = assets['lock']
+    image = assets['doors'][(reward, punishment)]
+
     # 1. ITI
+    iti_image.setSize((3.2, 3.2))
+    iti_image.draw()
+    window.mouseVisible = False
+    window.flip()
     stage_end = time.time() + timing['iti']
     events_df = _log('iti', duration=timing['iti'])
-    remaining = stage_end - time.time()
-    if remaining > 0:
-        run_fmri_iti(window, params, io, remaining, dict_for_df, mini_df=mini_df, summary_df=summary_df)
+    run_fmri_iti(window, params, io, timing['iti'], dict_for_df,
+                 mini_df=mini_df, summary_df=summary_df, iti_image=iti_image, end_time=stage_end)
 
     # 2. Door shown on screen, moving disabled
+    location = _choose_starting_location(params)
+    image.setSize((2 + location, 2 + location))
+    image.draw()
+    window.mouseVisible = False
+    window.flip()
     stage_end = time.time() + timing['door_view']
-    image, location = setup_door(window, params, reward, punishment)
-
-    # Preload & cache the yellow box texture once so drawing it at door_move has zero load latency
-    if window not in _FMRI_YELLOW_BOX_CACHE:
-        _FMRI_YELLOW_BOX_CACHE[window] = visual.ImageStim(
-            window, image='./img/yellow_box_around_door.png',
-            size=(image.size[0], image.size[1]), pos=(0, 0), units="norm", opacity=1)
-    yellow_box = _FMRI_YELLOW_BOX_CACHE[window]
 
     start_distance = round(normalize_location(location))
     dict_for_df['DistanceAtStart'] = location * 100 if (not is_practice and location != 0) else (
@@ -805,7 +851,7 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
     events_df = _log('door_lock', duration=0.0, distance=location,
                      locked_manually=1 if lock else 0, rt_ms=rt_ms)
 
-    # 4. Anticipation
+    # 4. Anticipation (determine outcome & preload outcome texture during this 2-4s wait)
     anticipation_dur = timing['anticipation']
     stage_end = time.time() + anticipation_dur
     dict_for_df['Door_anticipation_time'] = round(anticipation_dur * 1000, 2)
@@ -816,15 +862,10 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
         remaining = stage_end - time.time()
         if remaining > 0.05:
             play_sound("lock", min(0.5, remaining))
-    remaining = stage_end - time.time()
-    if remaining > 0:
-        helpers.wait_for_time_with_escape(window, params, io, remaining,
-                                          mini_df=mini_df, summary_df=summary_df)
 
-    # 5. Outcome
-    outcome_dur = timing['outcome']
-    stage_end = time.time() + outcome_dur
+    # Pre-compute outcome and preload its overlay texture during anticipation so outcome flips instantly
     coins = 0
+    outcome_label = 'lock'
     if is_practice:
         is_door_opening = False
     else:
@@ -833,69 +874,63 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
         is_door_opening = door_open_chance <= (location / 100)
         print(f"doorChance - {door_open_chance}, location - {location / 100}, isOpening - {is_door_opening}")
 
+    if is_door_opening:
+        reward_chance = random.random()
+        if reward_chance >= 0.5:
+            outcome_string = "reward" if not params['outcomeString'] else f"reward_{reward}"
+            coins = reward
+            outcome_label = 'reward'
+        else:
+            outcome_string = "punishment" if not params['outcomeString'] else f"punishment_{punishment}"
+            coins = -1 * punishment
+            outcome_label = 'punishment'
+        outcome_overlay = visual.ImageStim(window, image=params['doorOutcomePath'] + outcome_string + ".png",
+                                           size=(image.size[0], image.size[1]),
+                                           pos=(0, 0), units="norm", opacity=1)
+    else:
+        lock_img.setSize((image.size[0], image.size[1]))
+        outcome_overlay = lock_img
+
+    remaining = stage_end - time.time()
+    if remaining > 0:
+        helpers.wait_for_time_with_escape(window, params, io, remaining,
+                                          mini_df=mini_df, summary_df=summary_df)
+
+    # 5. Outcome (preloaded texture flips immediately)
+    outcome_dur = timing['outcome']
+    image.draw()
+    outcome_overlay.draw()
+    window.mouseVisible = False
+    window.flip()
+    stage_end = time.time() + outcome_dur
+
     dict_for_df['Door_opened'] = 1 if is_door_opening else 0
     dict_for_df['DoorStatus'] = 'opened' if is_door_opening else 'closed'
     dict_for_df['CurrentTime'] = round(time.time() - dict_for_df['StartTime'], 2)
     dict_for_df['Total_coins'] = total_coins
 
     if is_door_opening:
-        reward_chance = random.random()
-        if reward_chance >= 0.5:
-            outcome_string = "reward" if not params['outcomeString'] else f"reward_{reward}"
-            coins = reward
-            dict_for_df['DidWin'] = 1
-            dict_for_df['Door_outcome'] = 'reward'
-        else:
-            outcome_string = "punishment" if not params['outcomeString'] else f"punishment_{punishment}"
-            coins = -1 * punishment
-            dict_for_df['DidWin'] = 0
-            dict_for_df['Door_outcome'] = 'punishment'
-
-        outcome_label = dict_for_df['Door_outcome']
+        dict_for_df['DidWin'] = 1 if outcome_label == 'reward' else 0
+        dict_for_df['Door_outcome'] = outcome_label
         dict_for_df['ScenarioIndex'] = 200 + coins
         dict_for_df['Total_coins'] += coins
-        mini_df = pandas.concat([mini_df, pandas.DataFrame.from_records([dict_for_df])])
-
-        door_frame_img = visual.ImageStim(window, image=params['doorOutcomePath'] + outcome_string + ".png",
-                                          size=(image.size[0], image.size[1]),
-                                          pos=(0, 0), units="norm", opacity=1)
-        image.draw()
-        door_frame_img.draw()
-        window.mouseVisible = False
-        window.update()
-
-        events_df = _log('outcome', duration=outcome_dur, distance=location,
-                         locked_manually=1 if lock else 0, outcome=outcome_label,
-                         coins_change=coins, cur_coins=total_coins + coins)
-
-        remaining = stage_end - time.time()
-        if remaining > 0:
-            if params['soundOn']:
-                play_sound(outcome_label, remaining)
-            else:
-                helpers.wait_for_time_with_escape(window, params, io, remaining,
-                                                  mini_df=mini_df, summary_df=summary_df)
-        del door_frame_img
     else:
         dict_for_df['ScenarioIndex'] = 200
-        mini_df = pandas.concat([mini_df, pandas.DataFrame.from_records([dict_for_df])])
 
-        door_frame_img = visual.ImageStim(window, image=params['doorImagePathPrefix'] + 'lock.png',
-                                          size=(image.size[0], image.size[1]),
-                                          pos=(0, 0), units="norm", opacity=1)
-        image.draw()
-        door_frame_img.draw()
-        window.mouseVisible = False
-        window.update()
+    mini_df = pandas.concat([mini_df, pandas.DataFrame.from_records([dict_for_df])])
+    events_df = _log('outcome', duration=outcome_dur, distance=location,
+                     locked_manually=1 if lock else 0, outcome=outcome_label,
+                     coins_change=coins, cur_coins=total_coins + coins)
 
-        events_df = _log('outcome', duration=outcome_dur, distance=location,
-                         locked_manually=1 if lock else 0, outcome='lock',
-                         coins_change=0, cur_coins=total_coins)
-
-        remaining = stage_end - time.time()
-        if remaining > 0:
+    remaining = stage_end - time.time()
+    if remaining > 0:
+        if is_door_opening and params['soundOn']:
+            play_sound(outcome_label, remaining)
+        else:
             helpers.wait_for_time_with_escape(window, params, io, remaining,
                                               mini_df=mini_df, summary_df=summary_df)
-        del door_frame_img
+
+    if is_door_opening:
+        del outcome_overlay
 
     return coins, rt, mini_df, dict_for_df, lock, events_df

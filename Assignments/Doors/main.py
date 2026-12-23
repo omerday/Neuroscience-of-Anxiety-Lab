@@ -49,7 +49,7 @@ params = {
     'fmriNumScans': 4,                          # 4 scans dividing the 36-trial (6x6) matrix
     'fmriPracticeTrialsPerScan': 3,             # Practice trials at the start of every fMRI scan
     'fmriTrialsPerScan': 9,                     # Functional trials per fMRI scan (4 * 9 = 36)
-    'fmriBaselineDuration': 20,                 # Fixation cross baseline at the start of each scan (s)
+    'fmriBaselineDuration': 28,                 # Fixation cross baseline at the start of each scan (s)
     'fmriITIDurationMin': 5,                    # Hallway ITI min/max duration (s)
     'fmriITIDurationMax': 7,
     'fmriDoorViewDurationMin': 2,               # Door shown with movement disabled min/max duration (s)
@@ -60,8 +60,8 @@ params = {
     'fmriAnticipationDurationMax': 4,
     'fmriOutcomeDuration': 4,                   # Outcome display duration for functional trials (s)
     'fmriPracticeOutcomeDuration': 4,           # Locked display duration for practice trials (s)
-    'fmriRunDurationMin': 275,                  # Target total scan duration min (4:35 = 275s)
-    'fmriRunDurationMax': 280,                  # Target total scan duration max (4:40 = 280s)
+    'fmriRunDurationMin': 283,                  # Target total scan duration min (4:35 = 275s)
+    'fmriRunDurationMax': 288,                  # Target total scan duration max (4:40 = 280s)
     'fmriStartTime': 0,
     'reducedEvents': False,                      # Send only one event for each doors (door presented), instead of three - door presented, locked and outcome
     'fullScreen': configDialogBank[15] if debug else True,

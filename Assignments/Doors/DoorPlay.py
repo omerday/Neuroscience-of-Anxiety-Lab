@@ -161,6 +161,7 @@ def run_fmri_scan(window: visual.Window, params: dict, scan_num: int, scan_scena
     """
     practice_timings, trial_timings = helpers.create_fmri_timing_array(params)
     events_df = dataHandler.setup_fmri_events_df()
+    DoorPlayInfra.preload_fmri_scan_assets(window, params, scan_scenarios)
 
     # Wait for RA confirmation, then scanner trigger ('5')
     helpers.show_fmri_waiting_for_ra(window, params, io, mini_df=mini_df, summary_df=summary_df)
@@ -226,6 +227,7 @@ def run_fmri_scan(window: visual.Window, params: dict, scan_num: int, scan_scena
         dataHandler.save_backup(params, miniDF=mini_df, summary=summary_df)
         dataHandler.save_fmri_events_df(params, events_df, scan_num, backup=True)
 
+    events_df = dataHandler.finalize_last_fmri_event_duration(params, events_df)
     dataHandler.save_fmri_events_df(params, events_df, scan_num, backup=False)
     print(f"fMRI Scan {scan_num} actual duration: {time.time() - params['fmriStartTime']:.2f}s")
     return mini_df, summary_df, total_coins
