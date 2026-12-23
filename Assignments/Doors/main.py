@@ -54,6 +54,7 @@ params = {
     'fmriITIDurationMax': 7,
     'fmriDoorViewDurationMin': 2,               # Door shown with movement disabled min/max duration (s)
     'fmriDoorViewDurationMax': 3,
+    'fmriYellowBoxDuration': 0.5,               # Yellow box cue shown for the first 0.5s of the movement phase (s)
     'fmriMoveDuration': 6,                      # Fixed movement window until automatic lock (s)
     'fmriAnticipationDurationMin': 2,           # Anticipation before outcome min/max duration (s)
     'fmriAnticipationDurationMax': 4,

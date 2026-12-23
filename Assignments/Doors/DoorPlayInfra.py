@@ -18,6 +18,8 @@ import dataHandler
 MIN_LOCATION = -1.1
 MAX_LOCATION = 1.85
 
+_FMRI_YELLOW_BOX_CACHE = {}
+
 WAIT_TIME_ON_DOOR = 4
 
 MIDDLE_SUMMARY_STR1_HE = "בואו ננוח מעט.\n"
@@ -74,7 +76,7 @@ def setup_door(window, params, reward: int, punishment: int, draw: bool = True):
     return image, location
 
 
-def move_screen(window, params, image: visual.ImageStim, location, units):
+def move_screen(window, params, image: visual.ImageStim, location, units, overlay=None):
     """
     The method brings the image closer or further from the subject, according to the units of movement given.
     The units are converted from 1-100 to 0-1, and added to the location.
@@ -83,12 +85,16 @@ def move_screen(window, params, image: visual.ImageStim, location, units):
     :param image:
     :param location:
     :param units:
+    :param overlay: optional ImageStim drawn on top of the door with the same size
     :return: image: the updated image object
     :return: location: the updated location. Will be used to determine the chance of the door opening.
     """
     location = location + (units / 100)
     image.size = (2 + location, 2 + location)
     image.draw()
+    if overlay is not None:
+        overlay.size = (2 + location, 2 + location)
+        overlay.draw()
     window.mouseVisible = False
     window.update()
     return image, location
@@ -615,31 +621,34 @@ def run_fmri_iti(window: visual.Window, params: dict, io, duration: float,
         core.wait(0.03)
 
 
-def _step_forward(window, params, image, location):
+def _step_forward(window, params, image, location, overlay=None):
     if 0.25 <= location < MAX_LOCATION:
-        return move_screen(window, params, image, location, params['sensitivity'] * 0.5 * 1.5)
+        return move_screen(window, params, image, location, params['sensitivity'] * 0.5 * 1.5, overlay=overlay)
     elif 0 <= location < 0.25:
-        return move_screen(window, params, image, location, params['sensitivity'] * 0.5 * 1.25)
+        return move_screen(window, params, image, location, params['sensitivity'] * 0.5 * 1.25, overlay=overlay)
     elif location < 0:
-        return move_screen(window, params, image, location, params['sensitivity'] * 0.5)
+        return move_screen(window, params, image, location, params['sensitivity'] * 0.5, overlay=overlay)
     return image, location
 
 
-def _step_backward(window, params, image, location):
+def _step_backward(window, params, image, location, overlay=None):
     if MIN_LOCATION < location < 0:
-        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5))
+        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5), overlay=overlay)
     elif 0 <= location <= 0.25:
-        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5) * 1.25)
+        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5) * 1.25, overlay=overlay)
     elif location > 0.25:
-        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5) * 1.5)
+        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5) * 1.5, overlay=overlay)
     return image, location
 
 
 def get_movement_input_fmri(window, params, image: visual.ImageStim, location, duration: float,
-                            dict_for_df: dict, io, mini_df: pandas.DataFrame, summary_df=None):
+                            dict_for_df: dict, io, mini_df: pandas.DataFrame, summary_df=None,
+                            yellow_box=None, yellow_box_dur: float = 0.0):
     """
     Handle fMRI button-box movement for `duration` seconds:
       'b' = forward (approach), 'd' = backward (avoid), 'c' = lock.
+    If `yellow_box` is provided, it is shown on top of the door for the first `yellow_box_dur`
+    seconds of movement (following door movement) and then removed.
     If locked manually before `duration` elapses, movement stops but we still wait until the full
     `duration` has passed so scan timing stays exact.
     """
@@ -647,11 +656,26 @@ def get_movement_input_fmri(window, params, image: visual.ImageStim, location, d
     keyboard.clearEvents()
     start_time = time.time()
     end_time = start_time + duration
+    cue_end = start_time + yellow_box_dur
+    cue_visible = yellow_box is not None and yellow_box_dur > 0
     locked = False
     lock_rt = duration
     holding = None  # 'b' or 'd'
 
+    if cue_visible:
+        yellow_box.setSize((image.size[0], image.size[1]))
+        image.draw()
+        yellow_box.draw()
+        window.mouseVisible = False
+        window.flip()
+
     while time.time() < end_time and not locked:
+        if cue_visible and time.time() >= cue_end:
+            cue_visible = False
+            image.draw()
+            window.mouseVisible = False
+            window.flip()
+
         for ev in keyboard.getKeys(etype=Keyboard.KEY_PRESS):
             if ev.key == "escape":
                 helpers.graceful_quitting(window, params, mini_df, summary_df)
@@ -669,12 +693,18 @@ def get_movement_input_fmri(window, params, image: visual.ImageStim, location, d
             if rel.key == holding:
                 holding = None
 
+        overlay = yellow_box if cue_visible else None
         if holding == 'b':
-            image, location = _step_forward(window, params, image, location)
+            image, location = _step_forward(window, params, image, location, overlay=overlay)
         elif holding == 'd':
-            image, location = _step_backward(window, params, image, location)
+            image, location = _step_backward(window, params, image, location, overlay=overlay)
         else:
             core.wait(0.01)
+
+    if cue_visible:
+        image.draw()
+        window.mouseVisible = False
+        window.flip()
 
     if locked:
         if params['soundOn']:
@@ -723,16 +753,16 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
     if remaining > 0:
         run_fmri_iti(window, params, io, remaining, dict_for_df, mini_df=mini_df, summary_df=summary_df)
 
-    # 2. Door shown on screen, moving disabled (highlighted with yellow box overlay)
+    # 2. Door shown on screen, moving disabled
     stage_end = time.time() + timing['door_view']
-    image, location = setup_door(window, params, reward, punishment, draw=False)
-    yellow_box = visual.ImageStim(window, image='./img/yellow_box_around_door.png',
-                                  size=(image.size[0], image.size[1]),
-                                  pos=(0, 0), units="norm", opacity=1)
-    image.draw()
-    yellow_box.draw()
-    window.mouseVisible = False
-    window.update()
+    image, location = setup_door(window, params, reward, punishment)
+
+    # Preload & cache the yellow box texture once so drawing it at door_move has zero load latency
+    if window not in _FMRI_YELLOW_BOX_CACHE:
+        _FMRI_YELLOW_BOX_CACHE[window] = visual.ImageStim(
+            window, image='./img/yellow_box_around_door.png',
+            size=(image.size[0], image.size[1]), pos=(0, 0), units="norm", opacity=1)
+    yellow_box = _FMRI_YELLOW_BOX_CACHE[window]
 
     start_distance = round(normalize_location(location))
     dict_for_df['DistanceAtStart'] = location * 100 if (not is_practice and location != 0) else (
@@ -753,16 +783,13 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
         helpers.wait_for_time_with_escape(window, params, io, remaining,
                                           mini_df=mini_df, summary_df=summary_df)
 
-    # 3. Movement window (6s fixed; remove yellow box once movement is allowed)
+    # 3. Movement window (6s fixed; yellow box cue shown for the first 0.5s of movement)
     stage_end = time.time() + timing['move']
-    del yellow_box
-    image.draw()
-    window.mouseVisible = False
-    window.update()
     events_df = _log('door_move', duration=timing['move'], distance=start_distance)
     remaining = stage_end - time.time()
     location, dict_for_df, lock, rt = get_movement_input_fmri(
-        window, params, image, location, max(0.0, remaining), dict_for_df, io, mini_df, summary_df)
+        window, params, image, location, max(0.0, remaining), dict_for_df, io, mini_df, summary_df,
+        yellow_box=yellow_box, yellow_box_dur=params.get('fmriYellowBoxDuration', 0.5))
 
     rt_ms = round(rt * 1000, 2) if lock else round(timing['move'] * 1000, 2)
     dict_for_df['DistanceFromDoor_SubTrial'] = location
