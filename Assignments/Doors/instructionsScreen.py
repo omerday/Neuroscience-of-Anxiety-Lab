@@ -49,15 +49,16 @@ def show_instructions(win: visual.Window, params, miniDf: pandas.DataFrame,
         win.update()
 
         dict_for_df["Round"] = i
+        use_keyboard = params["keyboardMode"] or params.get("fmriVersion", False)
         if i != 25:  # Check if replay slide is on
-            if params["keyboardMode"]:
+            if use_keyboard:
                 helpers.wait_for_space(win, io, params, miniDf)
             else:
                 helpers.wait_for_joystick_press(win, params, miniDf)
         else:
             # If replay slide is on, wait for a "replay" command and reset the index accordingly to start the
             # instructions from the beginning
-            if params["keyboardMode"]:
+            if use_keyboard:
                 again = helpers.wait_for_space_with_replay(win, io, params, miniDf)
             else:
                 again = helpers.wait_for_joystick_press_with_replay(win, params, miniDf)
@@ -66,14 +67,15 @@ def show_instructions(win: visual.Window, params, miniDf: pandas.DataFrame,
         dict_for_df['CurrentTime'] = round(time.time() - dict_for_df['StartTime'], 2)
         miniDf = pandas.concat([miniDf, pandas.DataFrame.from_records([dict_for_df])])
 
-        if i in [14, 15]:  # Trigger a practice run
-            miniDf, summaryDf = DoorPlay.practice_run(
-                                window=win, params=params, miniDf=miniDf, summary_df=summaryDf, io=io, ser=ser)
+        if not params.get("fmriVersion", False):
+            if i in [14, 15]:  # Trigger a practice run
+                miniDf, summaryDf = DoorPlay.practice_run(
+                                    window=win, params=params, miniDf=miniDf, summary_df=summaryDf, io=io, ser=ser)
 
-        if i == 24:  # Trigger a simulation run
-            mini_df, summaryDf, totalCoins = DoorPlay.run_task(
-                                window=win, params=params, blockNumber=0, totalCoins=0, miniDf=miniDf,
-                                summary_df=summaryDf, io=io, ser=ser)
+            if i == 24:  # Trigger a simulation run
+                mini_df, summaryDf, totalCoins = DoorPlay.run_task(
+                                    window=win, params=params, blockNumber=0, totalCoins=0, miniDf=miniDf,
+                                    summary_df=summaryDf, io=io, ser=ser)
 
         if i == 26:   # Trigger a wheel run
             DoorPlayInfra.show_wheel(win, params, io)

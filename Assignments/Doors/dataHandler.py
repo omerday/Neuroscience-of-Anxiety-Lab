@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import seaborn as sns
 from time import strftime, localtime
+import serialHandler
 
 HEADERS = ['Time',
            'ExpermientName',
@@ -121,3 +122,95 @@ def get_variation(params: dict):
         return "HV"
     else:
         return "None"
+
+
+HEADERS_FMRI_EVENTS = [
+    'timestamp',
+    'time_from_task_start',
+    'onset',
+    'duration',
+    'scan',
+    'trial',
+    'trial_type',
+    'stage',
+    'biopac_code',
+    'reward',
+    'punishment',
+    'distance',
+    'locked_manually',
+    'rt_ms',
+    'outcome',
+    'coins_change',
+    'total_coins',
+]
+
+
+def setup_fmri_events_df():
+    return pd.DataFrame(columns=HEADERS_FMRI_EVENTS)
+
+
+def log_fmri_event(params: dict, events_df: pd.DataFrame, ser,
+                   scan: int, trial: int, trial_type: str, stage: str,
+                   duration: float = 0.0, reward: int = 0, punishment: int = 0,
+                   scenario_index: int = 0, distance=None, locked_manually=None,
+                   rt_ms=None, outcome: str = '', coins_change=None, total_coins=None):
+    """
+    Single source-of-truth logger for fMRI events:
+    1. Computes the BioPac event code and sends it to BioPac (if recordPhysio is enabled).
+    2. Appends a complete record (wall time, scan onset, stage, R/P, distance, outcome, etc.)
+       to `events_df` for fMRI regressor construction and behavioral/physio alignment.
+    """
+    now = time.time()
+    biopac_code = serialHandler.get_fmri_event_code(
+        stage=stage, trial_type=trial_type, scenario_index=scenario_index,
+        outcome=outcome, coins_change=coins_change if coins_change is not None else 0)
+
+    if params.get('recordPhysio') and ser is not None:
+        serialHandler.report_event(ser, biopac_code)
+
+    if events_df is None:
+        return events_df
+
+    row = {
+        'timestamp': round(now, 3),
+        'time_from_task_start': round(now - params['startTime'], 3),
+        'onset': round(now - params['fmriStartTime'], 3),
+        'duration': round(duration, 3),
+        'scan': scan,
+        'trial': trial,
+        'trial_type': trial_type,
+        'stage': stage,
+        'biopac_code': biopac_code,
+        'reward': reward,
+        'punishment': punishment,
+        'distance': distance,
+        'locked_manually': locked_manually,
+        'rt_ms': rt_ms,
+        'outcome': outcome,
+        'coins_change': coins_change,
+        'total_coins': total_coins,
+    }
+    return pd.concat([events_df, pd.DataFrame.from_records([row])], ignore_index=True)
+
+
+def _fmri_events_path(params: dict, scan_num, backup: bool = False) -> str:
+    folder = './data'
+    if params['Subject'] != "":
+        folder = f'./data/{params["Subject"]}'
+        if not os.path.exists(folder):
+            os.mkdir(folder)
+    timestamp = strftime("%Y-%m-%d_%H-%M", localtime(params["startTime"]))
+    suffix = ".backup.tsv" if backup else ".tsv"
+    return f'{folder}/Doors_sub-{params["Subject"]}_Session-{params["Session"]}_scan-{scan_num}_events_{timestamp}{suffix}'
+
+
+def save_fmri_events_df(params: dict, events_df: pd.DataFrame, scan_num, backup: bool = False):
+    """Save the fMRI events DataFrame as a TSV (backup after every trial, final at scan end)."""
+    if events_df is None:
+        return
+    path = _fmri_events_path(params, scan_num, backup=backup)
+    events_df.to_csv(path, sep="\t", index=False)
+    if not backup:
+        backup_path = _fmri_events_path(params, scan_num, backup=True)
+        if os.path.exists(backup_path):
+            os.remove(backup_path)

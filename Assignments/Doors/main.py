@@ -45,11 +45,28 @@ params = {
     'ACTBlock': 1 if configDialogBank[11] == "ACT-NEUT" else 2,
     'skipInstructions': configDialogBank[12],
     'language': configDialogBank[13],
+    'fmriVersion': configDialogBank[14],
+    'fmriNumScans': 4,                          # 4 scans dividing the 36-trial (6x6) matrix
+    'fmriPracticeTrialsPerScan': 3,             # Practice trials at the start of every fMRI scan
+    'fmriTrialsPerScan': 9,                     # Functional trials per fMRI scan (4 * 9 = 36)
+    'fmriBaselineDuration': 20,                 # Fixation cross baseline at the start of each scan (s)
+    'fmriITIDurationMin': 5,                    # Hallway ITI min/max duration (s)
+    'fmriITIDurationMax': 7,
+    'fmriDoorViewDurationMin': 2,               # Door shown with movement disabled min/max duration (s)
+    'fmriDoorViewDurationMax': 3,
+    'fmriMoveDuration': 6,                      # Fixed movement window until automatic lock (s)
+    'fmriAnticipationDurationMin': 2,           # Anticipation before outcome min/max duration (s)
+    'fmriAnticipationDurationMax': 4,
+    'fmriOutcomeDuration': 4,                   # Outcome display duration for functional trials (s)
+    'fmriPracticeOutcomeDuration': 4,           # Locked display duration for practice trials (s)
+    'fmriRunDurationMin': 275,                  # Target total scan duration min (4:35 = 275s)
+    'fmriRunDurationMax': 280,                  # Target total scan duration max (4:40 = 280s)
+    'fmriStartTime': 0,
     'reducedEvents': False,                      # Send only one event for each doors (door presented), instead of three - door presented, locked and outcome
-    'fullScreen': configDialogBank[14] if debug else True,
-    'saveDataAtQuit': configDialogBank[15] if debug else True,
+    'fullScreen': configDialogBank[15] if debug else True,
+    'saveDataAtQuit': configDialogBank[16] if debug else True,
     'startTime': time.time(),
-    'saveAsDefault': configDialogBank[16] if debug else True,
+    'saveAsDefault': configDialogBank[17] if debug else True,
     'doorImagePathPrefix': './img/doors1/' if configDialogBank[8] == "P - R" else './img/doors2/',
     'doorOutcomePath': './img/outcomes/',
     'imageSuffix': '.jpg',
@@ -79,35 +96,39 @@ image = visual.ImageStim(win=window, image="./img/ITI_fixation.jpg", units="norm
 image.draw()
 window.mouseVisible = False
 window.update()
-if params['keyboardMode']:
-    helpers.wait_for_space_no_df(window, io)
+if params['keyboardMode'] or params['fmriVersion']:
+    helpers.wait_for_space_no_df(window, io, params=params, mini_df=mini_df, summary_df=summary_df)
 else:
     helpers.wait_for_joystick_no_df(window)
 
-# Run VAS
-mini_df, summary_df = VAS.beginning_vas(window, params, mini_df, summary_df, io)
+# Run VAS (skipped in fMRI version)
+if not params['fmriVersion']:
+    mini_df, summary_df = VAS.beginning_vas(window, params, mini_df, summary_df, io)
 
 if not params['skipInstructions']:
 
     # Show Instructions, practice trial and the simulation
     mini_df, summary_df = show_instructions(window, params, mini_df, summary_df, io, ser)
 
-# Task 1
-mini_df, summary_df, totalCoins = DoorPlay.run_task(window, params, 1, 0, mini_df, summary_df, io, ser)
+if params['fmriVersion']:
+    # fMRI version: 4 scans x (20s baseline + 3 practice + 9 functional trials from 6x6 matrix)
+    mini_df, summary_df, totalCoins = DoorPlay.run_fmri_task(window, params, mini_df, summary_df, io, ser)
+else:
+    # Task 1
+    mini_df, summary_df, totalCoins = DoorPlay.run_task(window, params, 1, 0, mini_df, summary_df, io, ser)
 
-roundNum = 2
-while roundNum <= params['numOfTasks']:
-    # Mid-VAS
+    roundNum = 2
+    while roundNum <= params['numOfTasks']:
+        # Mid-VAS
+        mini_df, summary_df = VAS.middle_vas(window, params, mini_df, summary_df, roundNum, io)
+
+        # Task 2
+        mini_df, summary_df, totalCoins = DoorPlay.run_task(window, params, roundNum, 0, mini_df, summary_df, io, ser)
+
+        roundNum += 1
+
     mini_df, summary_df = VAS.middle_vas(window, params, mini_df, summary_df, roundNum, io)
-
-    # Task 2
-    mini_df, summary_df, totalCoins = DoorPlay.run_task(window, params, roundNum, 0, mini_df, summary_df, io, ser)
-
-    roundNum += 1
-
-mini_df, summary_df = VAS.middle_vas(window, params, mini_df, summary_df, roundNum, io)
-
-mini_df, summary_df = VAS.final_vas(window, params, mini_df, summary_df, io)
+    mini_df, summary_df = VAS.final_vas(window, params, mini_df, summary_df, io)
 DoorPlayInfra.show_screen_post_match(window, params, io, totalCoins, mini_df)
 helpers.graceful_quitting(window, params, mini_df, summary_df)
 

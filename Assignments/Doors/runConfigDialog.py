@@ -43,6 +43,7 @@ def user_input_play(debug=False):
     userInput.addField("Order", "NEUT-ACT", choices=["NEUT-ACT", "ACT-NEUT"])
     userInput.addField('Skip Instructions', False if not configExists else loadedData['skipInstructions'])
     userInput.addField("Preferred Language", "Hebrew" if not configExists else loadedData["language"], choices=["Hebrew", "English"])
+    userInput.addField('fMRI Version', False if not configExists else loadedData.get('fmriVersion', False))
     if debug:
         userInput.addField('Full Screen', True if not configExists else loadedData['fullScreen'])
         userInput.addField('Save Data at Unexpected Quit', False if not configExists else loadedData['saveDataAtQuit'])

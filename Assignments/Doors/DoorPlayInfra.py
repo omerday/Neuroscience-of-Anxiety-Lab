@@ -13,6 +13,7 @@ from psychopy import sound
 import psychtoolbox as ptb
 
 import serialHandler
+import dataHandler
 
 MIN_LOCATION = -1.1
 MAX_LOCATION = 1.85
@@ -485,8 +486,8 @@ def show_screen_pre_match(window: visual.Window, params: dict, session: int, io,
         image.draw()
     window.mouseVisible = False
     window.update()
-    if params["keyboardMode"]:
-        helpers.wait_for_space_no_df(window, io, mini_df=mini_df, summary_df=summary_df)
+    if params["keyboardMode"] or params.get("fmriVersion", False):
+        helpers.wait_for_space_no_df(window, io, params=params, mini_df=mini_df, summary_df=summary_df)
     else:
         helpers.wait_for_joystick_no_df(window, mini_df=mini_df, summary_df=summary_df)
 
@@ -500,7 +501,7 @@ def show_screen_post_simulation(window: visual.Window, params: dict, io, mini_df
     window.mouseVisible = False
     window.update()
 
-    if params["keyboardMode"]:
+    if params["keyboardMode"] or params.get("fmriVersion", False):
         helpers.wait_for_space_no_df(window, io, params, mini_df)
     else:
         helpers.wait_for_joystick_no_df(window, params, mini_df)
@@ -527,8 +528,8 @@ def show_wheel(window: visual.Window, params: dict, io=None):
         window.mouseVisible = False
         window.flip()
 
-    if params["keyboardMode"]:
-        helpers.wait_for_space_no_df(window, io)
+    if params["keyboardMode"] or params.get("fmriVersion", False):
+        helpers.wait_for_space_no_df(window, io, params=params)
     else:
         helpers.wait_for_joystick_no_df(window)
 
@@ -550,7 +551,7 @@ def show_screen_post_match(window: visual.Window, params: dict, io, coins=0, min
     message.draw()
     window.mouseVisible = False
     window.update()
-    if params["keyboardMode"]:
+    if params["keyboardMode"] or params.get("fmriVersion", False):
         helpers.wait_for_space_no_df(window, io, params, mini_df)
     else:
         helpers.wait_for_joystick_no_df(window, params, mini_df)
@@ -581,3 +582,280 @@ def play_sound(soundType: str, waitTime: float, volume=.4):
         core.wait(1 / 1000)
     soundToPlay.stop()
     return
+
+
+def run_fmri_iti(window: visual.Window, params: dict, io, duration: float,
+                 dict_for_df: dict, mini_df=None, summary_df=None):
+    """Show the expanding hallway ITI image for `duration` seconds."""
+    keyboard = io.devices.keyboard
+    start_size = 3.2
+    end_size = 6.0
+    iti_image = visual.ImageStim(window, image='./img/iti.jpg', size=(start_size, start_size),
+                                 units="norm", opacity=1)
+    start_time = time.time()
+    end_time = start_time + duration
+    dict_for_df["ITI_duration"] = round(duration, 3)
+
+    while True:
+        now = time.time()
+        if now >= end_time:
+            break
+        for ev in keyboard.getKeys(etype=Keyboard.KEY_PRESS):
+            if ev.key == "escape":
+                helpers.graceful_quitting(window, params, mini_df, summary_df)
+
+        progress = (now - start_time) / duration
+        curr_size = start_size + (end_size - start_size) * progress
+        iti_image.setSize((curr_size, curr_size))
+        iti_image.draw()
+        window.mouseVisible = False
+        window.update()
+        dict_for_df["CurrentTime"] = round(now - dict_for_df['StartTime'], 2)
+        core.wait(0.03)
+
+
+def _step_forward(window, params, image, location):
+    if 0.25 <= location < MAX_LOCATION:
+        return move_screen(window, params, image, location, params['sensitivity'] * 0.5 * 1.5)
+    elif 0 <= location < 0.25:
+        return move_screen(window, params, image, location, params['sensitivity'] * 0.5 * 1.25)
+    elif location < 0:
+        return move_screen(window, params, image, location, params['sensitivity'] * 0.5)
+    return image, location
+
+
+def _step_backward(window, params, image, location):
+    if MIN_LOCATION < location < 0:
+        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5))
+    elif 0 <= location <= 0.25:
+        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5) * 1.25)
+    elif location > 0.25:
+        return move_screen(window, params, image, location, params['sensitivity'] * (-0.5) * 1.5)
+    return image, location
+
+
+def get_movement_input_fmri(window, params, image: visual.ImageStim, location, duration: float,
+                            dict_for_df: dict, io, mini_df: pandas.DataFrame, summary_df=None):
+    """
+    Handle fMRI button-box movement for `duration` seconds:
+      'b' = forward (approach), 'd' = backward (avoid), 'c' = lock.
+    If locked manually before `duration` elapses, movement stops but we still wait until the full
+    `duration` has passed so scan timing stays exact.
+    """
+    keyboard = io.devices.keyboard
+    keyboard.clearEvents()
+    start_time = time.time()
+    end_time = start_time + duration
+    locked = False
+    lock_rt = duration
+    holding = None  # 'b' or 'd'
+
+    while time.time() < end_time and not locked:
+        for ev in keyboard.getKeys(etype=Keyboard.KEY_PRESS):
+            if ev.key == "escape":
+                helpers.graceful_quitting(window, params, mini_df, summary_df)
+            elif ev.key == 'c':
+                locked = True
+                lock_rt = time.time() - start_time
+                break
+            elif ev.key in ('b', 'd'):
+                holding = ev.key
+
+        if locked:
+            break
+
+        for rel in keyboard.getKeys(etype=Keyboard.KEY_RELEASE):
+            if rel.key == holding:
+                holding = None
+
+        if holding == 'b':
+            image, location = _step_forward(window, params, image, location)
+        elif holding == 'd':
+            image, location = _step_backward(window, params, image, location)
+        else:
+            core.wait(0.01)
+
+    if locked:
+        if params['soundOn']:
+            remaining = end_time - time.time()
+            if remaining > 0.05:
+                play_sound("lock", min(0.5, remaining))
+        remaining = end_time - time.time()
+        if remaining > 0:
+            helpers.wait_for_time_with_escape(window, params, io, remaining,
+                                              mini_df=mini_df, summary_df=summary_df)
+
+    normalized = normalize_location(location)
+    dict_for_df = update_movement_in_dict(dict_for_df, normalized)
+    return normalized, dict_for_df, locked, lock_rt
+
+
+def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment: int, total_coins: int,
+                    dict_for_df: dict, io, scenario_index: int, mini_df: pandas.DataFrame,
+                    summary_df: pandas.DataFrame, timing: dict, scan_num: int, trial_num: int,
+                    is_practice: bool = False, ser=None, events_df=None):
+    """
+    Execute a single fMRI trial (practice or functional) in exact order:
+      1. ITI (5-7s hallway zoom)
+      2. Door view with movement disabled (2-3s)
+      3. Movement window until manual or automatic lock (6s total)
+      4. Anticipation (2-4s)
+      5. Outcome (4s: locked for practice; locked / reward / punishment for functional trials)
+    Every stage is logged to `events_df` and reported to BioPac via `dataHandler.log_fmri_event`.
+    """
+    trial_type = 'practice' if is_practice else 'functional'
+
+    def _log(stage, duration=0.0, distance=None, locked_manually=None,
+             rt_ms=None, outcome='', coins_change=None, cur_coins=total_coins):
+        return dataHandler.log_fmri_event(
+            params, events_df, ser,
+            scan=scan_num, trial=trial_num, trial_type=trial_type, stage=stage,
+            duration=duration, reward=reward, punishment=punishment,
+            scenario_index=scenario_index, distance=distance,
+            locked_manually=locked_manually, rt_ms=rt_ms,
+            outcome=outcome, coins_change=coins_change, total_coins=cur_coins)
+
+    # 1. ITI
+    stage_end = time.time() + timing['iti']
+    events_df = _log('iti', duration=timing['iti'])
+    remaining = stage_end - time.time()
+    if remaining > 0:
+        run_fmri_iti(window, params, io, remaining, dict_for_df, mini_df=mini_df, summary_df=summary_df)
+
+    # 2. Door shown on screen, moving disabled
+    stage_end = time.time() + timing['door_view']
+    image, location = setup_door(window, params, reward, punishment)
+    start_distance = round(normalize_location(location))
+    dict_for_df['DistanceAtStart'] = location * 100 if (not is_practice and location != 0) else (
+        location * 100 if is_practice else 50)
+    dict_for_df['RoundStartTime'] = round(time.time() - dict_for_df['StartTime'], 2)
+    dict_for_df['ScenarioIndex'] = scenario_index
+    dict_for_df['Total_coins'] = total_coins
+    dict_for_df['Distance_max'] = start_distance
+    dict_for_df['Distance_min'] = start_distance
+
+    if not params['reducedEvents']:
+        mini_df = pandas.concat([mini_df, pandas.DataFrame.from_records([dict_for_df])])
+        dict_for_df.pop('ScenarioIndex')
+
+    events_df = _log('door_view', duration=timing['door_view'], distance=start_distance)
+    remaining = stage_end - time.time()
+    if remaining > 0:
+        helpers.wait_for_time_with_escape(window, params, io, remaining,
+                                          mini_df=mini_df, summary_df=summary_df)
+
+    # 3. Movement window (6s fixed; waits out remaining time if manually locked)
+    stage_end = time.time() + timing['move']
+    events_df = _log('door_move', duration=timing['move'], distance=start_distance)
+    remaining = stage_end - time.time()
+    location, dict_for_df, lock, rt = get_movement_input_fmri(
+        window, params, image, location, max(0.0, remaining), dict_for_df, io, mini_df, summary_df)
+
+    rt_ms = round(rt * 1000, 2) if lock else round(timing['move'] * 1000, 2)
+    dict_for_df['DistanceFromDoor_SubTrial'] = location
+    dict_for_df['Distance_lock'] = 1 if lock else 0
+    dict_for_df['DoorAction_RT'] = round(rt * 1000, 2) if lock else timing['move']
+    dict_for_df['CurrentTime'] = round(time.time() - dict_for_df['StartTime'], 2)
+
+    if not params['reducedEvents']:
+        dict_for_df['ScenarioIndex'] = scenario_index + 50
+        mini_df = pandas.concat([mini_df, pandas.DataFrame.from_records([dict_for_df])])
+        dict_for_df.pop('ScenarioIndex')
+
+    events_df = _log('door_lock', duration=0.0, distance=location,
+                     locked_manually=1 if lock else 0, rt_ms=rt_ms)
+
+    # 4. Anticipation
+    anticipation_dur = timing['anticipation']
+    stage_end = time.time() + anticipation_dur
+    dict_for_df['Door_anticipation_time'] = round(anticipation_dur * 1000, 2)
+    events_df = _log('anticipation', duration=anticipation_dur, distance=location,
+                     locked_manually=1 if lock else 0)
+
+    if params['soundOn'] and not lock:
+        remaining = stage_end - time.time()
+        if remaining > 0.05:
+            play_sound("lock", min(0.5, remaining))
+    remaining = stage_end - time.time()
+    if remaining > 0:
+        helpers.wait_for_time_with_escape(window, params, io, remaining,
+                                          mini_df=mini_df, summary_df=summary_df)
+
+    # 5. Outcome
+    outcome_dur = timing['outcome']
+    stage_end = time.time() + outcome_dur
+    coins = 0
+    if is_practice:
+        is_door_opening = False
+    else:
+        random.seed(time.time() % 60)
+        door_open_chance = random.random()
+        is_door_opening = door_open_chance <= (location / 100)
+        print(f"doorChance - {door_open_chance}, location - {location / 100}, isOpening - {is_door_opening}")
+
+    dict_for_df['Door_opened'] = 1 if is_door_opening else 0
+    dict_for_df['DoorStatus'] = 'opened' if is_door_opening else 'closed'
+    dict_for_df['CurrentTime'] = round(time.time() - dict_for_df['StartTime'], 2)
+    dict_for_df['Total_coins'] = total_coins
+
+    if is_door_opening:
+        reward_chance = random.random()
+        if reward_chance >= 0.5:
+            outcome_string = "reward" if not params['outcomeString'] else f"reward_{reward}"
+            coins = reward
+            dict_for_df['DidWin'] = 1
+            dict_for_df['Door_outcome'] = 'reward'
+        else:
+            outcome_string = "punishment" if not params['outcomeString'] else f"punishment_{punishment}"
+            coins = -1 * punishment
+            dict_for_df['DidWin'] = 0
+            dict_for_df['Door_outcome'] = 'punishment'
+
+        outcome_label = dict_for_df['Door_outcome']
+        dict_for_df['ScenarioIndex'] = 200 + coins
+        dict_for_df['Total_coins'] += coins
+        mini_df = pandas.concat([mini_df, pandas.DataFrame.from_records([dict_for_df])])
+
+        door_frame_img = visual.ImageStim(window, image=params['doorOutcomePath'] + outcome_string + ".png",
+                                          size=(image.size[0], image.size[1]),
+                                          pos=(0, 0), units="norm", opacity=1)
+        image.draw()
+        door_frame_img.draw()
+        window.mouseVisible = False
+        window.update()
+
+        events_df = _log('outcome', duration=outcome_dur, distance=location,
+                         locked_manually=1 if lock else 0, outcome=outcome_label,
+                         coins_change=coins, cur_coins=total_coins + coins)
+
+        remaining = stage_end - time.time()
+        if remaining > 0:
+            if params['soundOn']:
+                play_sound(outcome_label, remaining)
+            else:
+                helpers.wait_for_time_with_escape(window, params, io, remaining,
+                                                  mini_df=mini_df, summary_df=summary_df)
+        del door_frame_img
+    else:
+        dict_for_df['ScenarioIndex'] = 200
+        mini_df = pandas.concat([mini_df, pandas.DataFrame.from_records([dict_for_df])])
+
+        door_frame_img = visual.ImageStim(window, image=params['doorImagePathPrefix'] + 'lock.png',
+                                          size=(image.size[0], image.size[1]),
+                                          pos=(0, 0), units="norm", opacity=1)
+        image.draw()
+        door_frame_img.draw()
+        window.mouseVisible = False
+        window.update()
+
+        events_df = _log('outcome', duration=outcome_dur, distance=location,
+                         locked_manually=1 if lock else 0, outcome='lock',
+                         coins_change=0, cur_coins=total_coins)
+
+        remaining = stage_end - time.time()
+        if remaining > 0:
+            helpers.wait_for_time_with_escape(window, params, io, remaining,
+                                              mini_df=mini_df, summary_df=summary_df)
+        del door_frame_img
+
+    return coins, rt, mini_df, dict_for_df, lock, events_df
