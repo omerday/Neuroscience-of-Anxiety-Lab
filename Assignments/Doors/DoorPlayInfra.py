@@ -43,7 +43,7 @@ SOUNDS = {
 }
 
 
-def setup_door(window, params, reward: int, punishment: int):
+def setup_door(window, params, reward: int, punishment: int, draw: bool = True):
     """
     Show door corresponding to the reward and punishment sent as arguments. Chooses the size in which it starts
     either randomly or fixed according to the parameters in order to be able to zoom out nicely.
@@ -67,9 +67,10 @@ def setup_door(window, params, reward: int, punishment: int):
     image = visual.ImageStim(window, image=imagePath,
                              size=((2 + location), (2 + location)),
                              units="norm", opacity=1)
-    image.draw()
-    window.mouseVisible = False
-    window.update()
+    if draw:
+        image.draw()
+        window.mouseVisible = False
+        window.update()
     return image, location
 
 
@@ -722,9 +723,17 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
     if remaining > 0:
         run_fmri_iti(window, params, io, remaining, dict_for_df, mini_df=mini_df, summary_df=summary_df)
 
-    # 2. Door shown on screen, moving disabled
+    # 2. Door shown on screen, moving disabled (highlighted with yellow box overlay)
     stage_end = time.time() + timing['door_view']
-    image, location = setup_door(window, params, reward, punishment)
+    image, location = setup_door(window, params, reward, punishment, draw=False)
+    yellow_box = visual.ImageStim(window, image='./img/yellow_box_around_door.png',
+                                  size=(image.size[0], image.size[1]),
+                                  pos=(0, 0), units="norm", opacity=1)
+    image.draw()
+    yellow_box.draw()
+    window.mouseVisible = False
+    window.update()
+
     start_distance = round(normalize_location(location))
     dict_for_df['DistanceAtStart'] = location * 100 if (not is_practice and location != 0) else (
         location * 100 if is_practice else 50)
@@ -744,8 +753,12 @@ def start_fmri_door(window: visual.Window, params: dict, reward: int, punishment
         helpers.wait_for_time_with_escape(window, params, io, remaining,
                                           mini_df=mini_df, summary_df=summary_df)
 
-    # 3. Movement window (6s fixed; waits out remaining time if manually locked)
+    # 3. Movement window (6s fixed; remove yellow box once movement is allowed)
     stage_end = time.time() + timing['move']
+    del yellow_box
+    image.draw()
+    window.mouseVisible = False
+    window.update()
     events_df = _log('door_move', duration=timing['move'], distance=start_distance)
     remaining = stage_end - time.time()
     location, dict_for_df, lock, rt = get_movement_input_fmri(
